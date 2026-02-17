@@ -1,0 +1,59 @@
+# ========================
+# .NET Build Output
+# ========================
+bin/
+obj/
+out/
+
+# ========================
+# .NET Tool Manifests
+# ========================
+.config/
+
+# ========================
+# Visual Studio / VS Code
+# ========================
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# ========================
+# Secrets & Environment
+# ========================
+appsettings.Development.json
+appsettings.Production.json
+*.env
+.env
+.env.local
+secrets.json
+
+# ========================
+# Test Results
+# ========================
+TestResults/
+coverage/
+*.trx
+*.coveragexml
+
+# ========================
+# NuGet
+# ========================
+*.nupkg
+.nuget/
+packages/
+
+# ========================
+# OS Generated
+# ========================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ========================
+# Logs
+# ========================
+*.log
+logs/
