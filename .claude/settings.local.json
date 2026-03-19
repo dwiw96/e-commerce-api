@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find /d/Personal/Personal_Project/e-commerce-api -not -path */bin/* -not -path */obj/* -not -path */.git/* -type f)",
+      "Bash(grep -E '\\\\.\\(md|txt|yml|yaml|dockerfile|docker-compose|makefile|env\\)$')"
+    ]
+  }
+}
