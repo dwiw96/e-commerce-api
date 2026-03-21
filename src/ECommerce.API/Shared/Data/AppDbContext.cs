@@ -10,6 +10,7 @@ public class AppDbContext : DbContext
     public DbSet<User> Users => Set<User>();
     public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<AuthAuditLog> AuthAuditLogs => Set<AuthAuditLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -27,7 +28,6 @@ public class AppDbContext : DbContext
             entity.Property(x => x.PasswordHash).IsRequired();
             entity.Property(x => x.Status).IsRequired();
 
-            entity.Property(x => x.CreatedBy).HasDefaultValue(0L);
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.Status)
                 .HasDefaultValue(RecordStatus.Active)
@@ -36,17 +36,16 @@ public class AppDbContext : DbContext
             // User -> Role : one to many
             entity
                 .HasOne(x => x.Role)
-                .WithMany(x => x.users)
+                .WithMany(x => x.Users)
                 .HasForeignKey(x => x.RoleId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
-        // ----- Refresh token config
+        // ----- UserRole config
         modelBuilder.Entity<UserRole>(entity =>
         {
             entity.HasKey(x => x.Id);
-            
-            entity.Property(x => x.CreatedBy).HasDefaultValue(0L);
+
             entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(x => x.Status)
                 .HasDefaultValue(RecordStatus.Active)
@@ -57,7 +56,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<RefreshToken>(entity =>
         {
             entity.HasKey(x => x.Id);
-            entity.Property(x => x.Token).IsRequired();
+            entity.Property(x => x.TokenHash).IsRequired();
 
             // User -> Refresh Token : one to many
             entity
@@ -66,5 +65,43 @@ public class AppDbContext : DbContext
                 .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+
+        // ----- Auth audit log config
+        modelBuilder.Entity<AuthAuditLog>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.EventType).IsRequired();
+
+            // Nullable FK — failed logins for unknown emails still get logged
+            entity
+                .HasOne(x => x.User)
+                .WithMany(x => x.AuditLogs)
+                .HasForeignKey(x => x.UserId)
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        var entries = ChangeTracker.Entries()
+            .Where(e => e.State == EntityState.Added || e.State == EntityState.Modified);
+
+        foreach (var entry in entries)
+        {
+            if (entry.State == EntityState.Added)
+            {
+                if (entry.Property("CreatedAt") != null)
+                    entry.Property("CreatedAt").CurrentValue = DateTime.UtcNow;
+            }
+            
+            if (entry.State == EntityState.Modified)
+            {
+                if (entry.Property("ModifiedAt") != null)
+                    entry.Property("ModifiedAt").CurrentValue = DateTime.UtcNow;
+            }
+        }
+
+        return base.SaveChangesAsync(cancellationToken);
     }
 }
