@@ -1,0 +1,32 @@
+namespace ECommerce.API.Features.Auth;
+
+// --- Requrest Dtos ------------------------------------------------------------------
+public sealed record LoginRequest(
+    string Email,
+    string Password
+);
+
+
+// --- Response Dtos ------------------------------------------------------------------
+
+/// <summary>
+/// Returned on successful login or token refresh.
+/// AccessToken goes in the response body; RefreshToken is set as HttpOnly cookie
+/// by the controller — it is included here so the controller layer has it.
+/// Expiry values let clients schedule proactive refresh.
+/// </summary>
+public sealed record AuthResponse(
+    string   AccessToken,
+    DateTime AccessTokenExpiresAtUtc,
+    string   RefreshToken,
+    DateTime RefreshTokenExpiresAtUtc,
+    UserSummary User
+);
+
+public sealed record UserSummary(
+    Guid   Id,
+    string Email,
+    string UserName,
+    string FullName,
+    string Role
+);
