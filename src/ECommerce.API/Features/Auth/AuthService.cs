@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ECommerce.API.Shared.Config;
 using ECommerce.API.Shared.Interface;
+using ECommerce.API.Shared.Models;
 using ECommerce.API.Shared.Results;
 
 namespace ECommerce.API.Features.Auth;
@@ -39,6 +40,54 @@ public sealed class AuthService
         _blacklist = blacklist;
         _options = options;
         _logger = logger;
+    }
+
+
+    // --- Register ----------------------------------------------------------
+    public async Task<Result<AuthResponse>> RegisterAsync(
+        RegisterRequest request,
+        RequestContext ctx,
+        CancellationToken ct = default
+    )
+    {
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+
+        if (await _uow.Users.ExistsByEmailAsync(normalizedEmail, ct))
+            return Result<AuthResponse>.Failure(
+                "An account with this email already exists",
+                ErrorCodes.EmailAlreadyExists
+            );
+
+        await _uow.BeginTransactionAsync(ct);
+        try
+        {
+            var user = new User
+            {
+                Email = normalizedEmail,
+                UserName = request.Username.Trim(),
+                FullName = request.Fullname.Trim(),
+                PasswordHash = _passwordHasher.Hash(request.Password),
+                Status = RecordStatus.Active,
+                CreatedAt = DateTime.UtcNow,
+            };
+
+            await _uow.Users.AddAsync(user, ct);
+
+            await _uow.SaveChangesAsync(ct);
+
+            var (accessToken, jti) = _tokenService.GenerateAccessToken(BuildClaims(user));
+            var (refreshToken, raw) = await CreateRefreshTokenAsync(user.Id, familyId: Guid.CreateVersion7(), ctx, ct);
+
+            await LogAuditAsync(AuthEventType.LoginSuccess, user.Id, ctx, metadata: new { action = "register" }, ct: ct);
+
+            await _uow.CommitTransactionAsync(ct);
+
+            return Result<AuthResponse>.Success(BuildAuthResponse(user, accessToken, jti, raw, refreshToken));
+        } catch
+        {
+            await _uow.RollbackTransactionAsync(ct);
+            throw;
+        }
     }
 
 

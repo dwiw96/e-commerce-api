@@ -27,6 +27,39 @@ public sealed class AuthController : ControllerBase
         _options = options.Value;
     }
 
+
+    // --- POST /api/auth/register ------------------------------------------------------------------
+
+    /// <summary>
+    /// Register a new user account and issue token.
+    /// Auto login after register.
+    /// </summary>
+    [HttpPost("register")]
+    [EnableRateLimiting("login")]
+    [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Register(
+        [FromBody] RegisterRequest request,
+        CancellationToken ct
+    )
+    {
+        var result = await _authService.RegisterAsync(request, GetRequestContext(), ct);
+        if (!result.IsSuccess)
+            return MapError(result.ErrorCode!, result.Error!);
+        
+        var auth = result.Value!;
+        SetRefreshTokenCookie(auth.RefreshToken, auth.AccessTokenExpiresAtUtc);
+
+        return StatusCode(StatusCodes.Status201Created, new LoginResponse(
+            AccessToken:             auth.AccessToken,
+            AccessTokenExpiresAtUtc: auth.AccessTokenExpiresAtUtc,
+            User:                    auth.User
+        ));
+    }
+
+
+    // --- POST /api/auth/login ---------------------------------------------------------------------
+    
     /// <summary>
     /// Authenticates a user and issues access + refresh tokens.
     /// Returns access token in the body; sets refresh token as HttpOnly cookie.
@@ -86,7 +119,7 @@ public sealed class AuthController : ControllerBase
 
     private static object BuildProblem(string detail, string code) => new
     {
-        type   = $"https://api.yourapp.com/errors/{code.ToLowerInvariant().Replace('_', '-')}",
+        type   = $"https://api.e-commerce-api.com/errors/{code.ToLowerInvariant().Replace('_', '-')}",
         title  = code,
         detail,
     };

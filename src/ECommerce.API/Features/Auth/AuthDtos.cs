@@ -1,6 +1,13 @@
 namespace ECommerce.API.Features.Auth;
 
 // --- Requrest Dtos ------------------------------------------------------------------
+public sealed record RegisterRequest(
+    string Email,
+    string Username,
+    string Fullname,
+    string Password
+);
+
 public sealed record LoginRequest(
     string Email,
     string Password
