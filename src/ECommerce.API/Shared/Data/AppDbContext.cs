@@ -89,17 +89,11 @@ public class AppDbContext : DbContext
 
         foreach (var entry in entries)
         {
-            if (entry.State == EntityState.Added)
-            {
-                if (entry.Property("CreatedAt") != null)
-                    entry.Property("CreatedAt").CurrentValue = DateTime.UtcNow;
-            }
-            
-            if (entry.State == EntityState.Modified)
-            {
-                if (entry.Property("ModifiedAt") != null)
-                    entry.Property("ModifiedAt").CurrentValue = DateTime.UtcNow;
-            }
+            if (entry.Entity is IHasCreatedAt creatable && entry.State == EntityState.Added)
+                creatable.CreatedAt = DateTime.UtcNow;
+
+        if (entry.Entity is IHasModifiedAt modifiable && entry.State == EntityState.Modified)
+                modifiable.ModifiedAt = DateTime.UtcNow;
         }
 
         return base.SaveChangesAsync(cancellationToken);
