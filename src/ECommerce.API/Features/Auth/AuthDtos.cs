@@ -19,6 +19,10 @@ public sealed record LoginResponse(
     UserSummary User
 );
 
+public sealed record RefreshTokenRequest(
+    string RefreshToken  // Raw token from HttpOnly cookie or body
+);
+
 
 // --- Response Dtos ------------------------------------------------------------------
 

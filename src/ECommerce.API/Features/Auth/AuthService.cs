@@ -1,8 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ECommerce.API.Shared.Config;
 using ECommerce.API.Shared.Interface;
 using ECommerce.API.Shared.Models;
 using ECommerce.API.Shared.Results;
+using Microsoft.Extensions.Options;
 
 namespace ECommerce.API.Features.Auth;
 
@@ -30,7 +33,7 @@ public sealed class AuthService
         ITokenService tokenService,
         IPasswordHasher passwordHasher,
         ITokenBlacklistService blacklist,
-        AuthOptions options,
+        IOptions<AuthOptions> options,
         ILogger<AuthService> logger
     )
     {
@@ -38,7 +41,7 @@ public sealed class AuthService
         _tokenService = tokenService;
         _passwordHasher = passwordHasher;
         _blacklist = blacklist;
-        _options = options;
+        _options = options.Value;
         _logger = logger;
     }
 
@@ -118,12 +121,14 @@ public sealed class AuthService
 
                 if (user.IsLockedOut())
                     await LogAuditAsync(AuthEventType.AccountLocked, user.Id, ctx, ct: ct);
-
-                await _uow.SaveChangesAsync(ct);
             }
 
             await LogAuditAsync(AuthEventType.LoginFailedBadCredentials, user?.Id, ctx, ct: ct);
-            _logger.LogWarning("Failed login for email {Email} from {Ip}", normalizedEmail, ctx.IpAddress);
+            _logger.LogWarning("Failed login for email {Email} from {Ip}", 
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedEmail)))[..12], 
+                ctx.IpAddress);
+
+            await _uow.SaveChangesAsync(ct);
 
             // Deliberate: same message for "not found" and "wrong password"
             return Result<AuthResponse>.Failure("Invalid credentials.", ErrorCodes.InvalidCredentials);
@@ -134,6 +139,8 @@ public sealed class AuthService
         if (user.IsLockedOut())
         {
             await LogAuditAsync(AuthEventType.LoginFailedAccountLocked, user.Id, ctx, ct: ct);
+            await _uow.SaveChangesAsync(ct);
+
             return Result<AuthResponse>.Failure(
                 $"Account locked until {user.LockoutEndUtc:u}",
                 ErrorCodes.AccountLocked
@@ -143,6 +150,8 @@ public sealed class AuthService
         if (!user.IsActive())
         {
             await LogAuditAsync(AuthEventType.LoginFailedAccountInactive, user.Id, ctx, ct: ct);
+            await _uow.SaveChangesAsync(ct);
+
             return Result<AuthResponse>.Failure("Account is not active", ErrorCodes.AccountInactive);
         }
 
@@ -233,7 +242,7 @@ public sealed class AuthService
         RefreshToken storedToken) =>
         new(
             AccessToken:             accessToken,
-            AccessTokenExpiresAtUtc: DateTime.UtcNow.AddMinutes(_options.AccessTokenTtlMinutes),
+            AccessTokenExpiresAtUtc: DateTime.UtcNow.AddMinutes(_options.JwtTtlMinutes),
             RefreshToken:            rawRefreshToken,
             RefreshTokenExpiresAtUtc: storedToken.ExpiresAtUtc,
             User: new UserSummary(
