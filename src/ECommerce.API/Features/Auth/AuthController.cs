@@ -1,6 +1,9 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using ECommerce.API.Shared.Config;
 using ECommerce.API.Shared.Interface;
 using ECommerce.API.Shared.Results;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
@@ -89,6 +92,35 @@ public sealed class AuthController : ControllerBase
     }
 
 
+    // ── POST /api/auth/logout ────────────────────────────────────────────────
+
+    /// <summary>
+    /// Revokes the current refresh token family and blacklists the access token JTI.
+    /// Blacklisting is a no-op until Redis is wired — tokens expire naturally (15 min).
+    /// Always returns 204 regardless of token state to prevent oracle attacks.
+    /// </summary>
+    [HttpPost("logout")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Logout(CancellationToken ct)
+    {
+        var rawToken = Request.Cookies[_options.RefreshTokenCookieName];
+        var jti      = User.FindFirstValue(JwtRegisteredClaimNames.Jti) ?? string.Empty;
+
+        var expClaim = User.FindFirstValue(JwtRegisteredClaimNames.Exp);
+        var remaining = expClaim is not null
+            ? DateTimeOffset.FromUnixTimeSeconds(long.Parse(expClaim)) - DateTimeOffset.UtcNow
+            : TimeSpan.FromMinutes(15);
+
+        // Best-effort — never fail a logout attempt
+        if (!string.IsNullOrWhiteSpace(rawToken))
+            await _authService.LogoutAsync(rawToken, jti, remaining, GetRequestContext(), ct);
+
+        DeleteRefreshTokenCookie();
+        return NoContent();
+    }
+
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private RequestContext GetRequestContext()
@@ -142,6 +174,15 @@ public sealed class AuthController : ControllerBase
             // (HTTPS is required for __Host- prefix validation).
         });
     }
+
+    private void DeleteRefreshTokenCookie() =>
+        Response.Cookies.Delete(_options.RefreshTokenCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure   = true,
+            SameSite = SameSiteMode.Strict,
+            Path     = "/api/auth",
+        });
 }
 
 public static class StringExtensions

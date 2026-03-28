@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using ECommerce.API.Features.Auth;
 using ECommerce.API.Shared.Config;
 using ECommerce.API.Shared.Data;
@@ -50,6 +51,33 @@ builder.Services
             IssuerSigningKey         = new SymmetricSecurityKey(
                         Encoding.UTF8.GetBytes(authOptions.JwtSecret)),
             ClockSkew                = TimeSpan.FromSeconds(30),
+        };
+        
+        opt.Events = new JwtBearerEvents
+        {
+            OnChallenge = ctx =>
+            {
+                // Customize the response body
+                ctx.Response.OnStarting(async () =>
+                {
+                    ctx.Response.ContentType = "application/json";
+
+                    var isExpired = ctx.AuthenticateFailure 
+                        is SecurityTokenExpiredException;
+
+                    var body = JsonSerializer.Serialize(new
+                    {
+                        code    = isExpired ? "token_expired" : "token_invalid",
+                        message = isExpired
+                            ? "Token has expired. Please refresh."
+                            : "Token is invalid. Please log in again."
+                    });
+
+                    await ctx.Response.WriteAsync(body);
+                });
+
+                return Task.CompletedTask;
+            }
         };
     });
 

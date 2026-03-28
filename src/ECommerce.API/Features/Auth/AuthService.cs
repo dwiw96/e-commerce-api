@@ -1,3 +1,4 @@
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -182,6 +183,43 @@ public sealed class AuthService
             await _uow.RollbackTransactionAsync(ct);
             throw;
         }
+    }
+
+
+    // --- Logout -------------------------------------------------------------
+
+    /// <summary>
+    /// Revokes the presented refresh token and blacklists the access token JTI.
+    ///
+    /// Redis extension point:
+    ///   _blacklist.BlacklistAsync() is a no-op (NullBlacklistService) until Redis is wired up.
+    ///   When Redis is available, the access token JTI is stored in a SET with TTL = remaining token lifetime.
+    ///   Auth middleware will check IsBlacklistedAsync before accepting the token.
+    /// </summary>
+    public async Task<Result<bool>> LogoutAsync(
+        string rawRefreshToken,
+        string accessTokenJti,
+        TimeSpan accessTokenRemainingTtl,
+        RequestContext ctx,
+        CancellationToken ct = default
+    )
+    {
+        var tokenHash = _tokenService.HashToken(rawRefreshToken);
+        var stored = await _uow.RefreshTokens.FindByTokenHashAsync(tokenHash, ct);
+
+        if (stored is not null && !stored.IsRevoked)
+        {
+            stored.IsRevoked = true;
+            _uow.RefreshTokens.Update(stored);
+        }
+
+        // Redis ext. point — no-op without Redis; fails-open so logout always succeeds
+        await _blacklist.BlacklistAsync(accessTokenJti, accessTokenRemainingTtl, ct);
+
+        await LogAuditAsync(AuthEventType.LogoutSuccess, stored?.UserId, ctx, ct: ct);
+        await _uow.SaveChangesAsync(ct);
+
+        return Result<bool>.Success(true);
     }
 
     private async Task LogAuditAsync(
