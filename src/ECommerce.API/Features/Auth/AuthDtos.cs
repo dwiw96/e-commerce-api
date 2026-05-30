@@ -23,6 +23,10 @@ public sealed record RefreshTokenRequest(
     string RefreshToken  // Raw token from HttpOnly cookie or body
 );
 
+public sealed record RefreshResponse(
+    string   AccessToken,
+    DateTime AccessTokenExpiresAtUtc);
+
 
 // --- Response Dtos ------------------------------------------------------------------
 

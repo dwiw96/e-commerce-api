@@ -6,6 +6,7 @@ using ECommerce.API.Shared.Config;
 using ECommerce.API.Shared.Interface;
 using ECommerce.API.Shared.Models;
 using ECommerce.API.Shared.Results;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 
 namespace ECommerce.API.Features.Auth;
@@ -221,6 +222,105 @@ public sealed class AuthService
 
         return Result<bool>.Success(true);
     }
+
+
+    // --- Refresh ------------------------------------------------------------
+
+    /// <summary>
+    /// Rotates refresh token withing its family
+    /// 
+    /// Reuse detection flow:
+    ///   1. Hash the raw token from the client.
+    ///   2. Find it in the DB.
+    ///   3. If it was already rotated (ReplacedByTokenId != null) → REUSE DETECTED.
+    ///      Revoke the entire family and audit. Return error.
+    ///   4. If valid, revoke old token, issue new token in same family.
+    /// </summary>
+    public async Task<Result<AuthResponse>> RefreshAsync(
+        string rawRefreshToken,
+        RequestContext ctx,
+        CancellationToken ct = default
+    )
+    {
+        var HashedToken = _tokenService.HashToken(rawRefreshToken);
+        var storedToken = await _uow.RefreshTokens.FindByTokenHashAsync(HashedToken, ct);
+
+        if (storedToken is null || storedToken.IsExpired() || storedToken.IsRevoked)
+        {
+            await LogAuditAsync(AuthEventType.TokenRefreshFailed, storedToken?.UserId, ctx, ct: ct);
+            await _uow.SaveChangesAsync(ct);
+
+            return Result<AuthResponse>.Failure("Invalid or expired token", ErrorCodes.TokenInvalid);
+        }
+
+        // --- Reuse detection
+        if (storedToken.WasAlreadyRotated())
+        {
+            _logger.LogCritical(
+                "Refresh token reuse detected! FamilyId={FamilyId} UserId={UserId} Ip={Ip}",
+                storedToken.FamilyId, storedToken.UserId, ctx.IpAddress
+            );
+
+            // Revoke entire family
+            await _uow.BeginTransactionAsync(ct);
+            try
+            {
+                var familyTokens = await _uow.RefreshTokens.GetActiveFamilyTokensAsync(storedToken.FamilyId, ct);
+
+                foreach (var t in familyTokens)
+                {
+                    t.IsRevoked = true;
+                    _uow.RefreshTokens.Update(t);
+                }
+
+                await LogAuditAsync(
+                    AuthEventType.TokenReuseDetected,
+                    storedToken.UserId,
+                    ctx,
+                    metadata: new { storedToken.FamilyId, tokenId = storedToken.Id},
+                    ct: ct
+                );
+
+                await _uow.CommitTransactionAsync(ct);
+            } catch
+            {
+                await _uow.RollbackTransactionAsync(ct);
+            }
+
+            return Result<AuthResponse>.Failure(
+                "Session invalidated due to suspicious activity. Please log in again",
+                ErrorCodes.TokenFamilyRevoked);
+        }
+
+        // --- Rotate
+        var user =  await _uow.Users.FindByIdAsync(storedToken.UserId, ct);
+        if (user is null || !user.IsActive())
+            return Result<AuthResponse>.Failure("Account unavailable", ErrorCodes.AccountInactive);
+        
+        await _uow.BeginTransactionAsync(ct);
+        try
+        {
+            var (newToken, raw) = await CreateRefreshTokenAsync(user.Id, storedToken.FamilyId, ctx, ct);
+
+            // Mark as rotated
+            storedToken.ReplacedByTokenId = newToken.Id;
+            _uow.RefreshTokens.Update(storedToken);
+
+            var (accessToken, jti) = _tokenService.GenerateAccessToken(BuildClaims(user));
+
+            await LogAuditAsync(AuthEventType.TokenRefreshSuccess, user.Id, ctx, ct: ct);
+            await _uow.CommitTransactionAsync(ct);
+
+            return Result<AuthResponse>.Success(BuildAuthResponse(user, accessToken, jti, raw, newToken));
+        } catch
+        {
+            await _uow.RollbackTransactionAsync(ct);
+            throw;
+        }
+    }
+
+
+    // --- Log ----------------------------------------------------------------
 
     private async Task LogAuditAsync(
         AuthEventType  eventType,

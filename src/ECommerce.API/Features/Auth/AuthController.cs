@@ -92,8 +92,40 @@ public sealed class AuthController : ControllerBase
     }
 
 
-    // ── POST /api/auth/logout ────────────────────────────────────────────────
+    // --- POST /api/auth/refresh -------------------------------------------------------------------
+    /// <summary>
+    /// Rotates the refresh token and issues a new access token.
+    /// Reads the raw refresh token exclusively from the HttpOnly cookie —
+    /// never from the request body (prevents CSRF token theft via XSS).
+    /// </summary>
+    [HttpPost("refresh")]
+    [ProducesResponseType(typeof(RefreshResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> Refresh(CancellationToken ct)
+    {
+        var rawToken = Request.Cookies[_options.RefreshTokenCookieName];
+        if (string.IsNullOrWhiteSpace(rawToken))
+            return Unauthorized(BuildProblem("Missing refresh token.", ErrorCodes.TokenInvalid));
 
+        var result = await _authService.RefreshAsync(rawToken, GetRequestContext(), ct);
+        if (!result.IsSuccess)
+        {
+            // On reuse detection, also clear the compromised cookie
+            if (result.ErrorCode == ErrorCodes.TokenFamilyRevoked)
+                DeleteRefreshTokenCookie();
+
+            return MapError(result.ErrorCode!, result.Error!);
+        }
+
+        var auth = result.Value!;
+        SetRefreshTokenCookie(auth.RefreshToken, auth.RefreshTokenExpiresAtUtc);
+
+        return Ok(new RefreshResponse(
+            AccessToken:             auth.AccessToken,
+            AccessTokenExpiresAtUtc: auth.AccessTokenExpiresAtUtc));
+    }
+
+    
     /// <summary>
     /// Revokes the current refresh token family and blacklists the access token JTI.
     /// Blacklisting is a no-op until Redis is wired — tokens expire naturally (15 min).
@@ -119,6 +151,9 @@ public sealed class AuthController : ControllerBase
         DeleteRefreshTokenCookie();
         return NoContent();
     }
+
+
+    // --- POST /api/auth/Refresh --------------------------------------------------------------------
 
 
     // ── Helpers ───────────────────────────────────────────────────────────────
